@@ -2,6 +2,7 @@
   "name": "optiroute",
   "version": "0.6.2",
   "scripts": {
+    "test": "node scripts/check.js",
     "version": "auto-changelog -p --commit-limit false --append-git-tag \"--merged HEAD\" && git add CHANGELOG.md"
   },
   "keywords": [],

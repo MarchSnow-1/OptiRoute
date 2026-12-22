@@ -174,7 +174,7 @@ jobs:
           name: changelog
 
       - name: Upload Release Asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           body_path: CHANGELOG.md
           files: OptiRoute-${{ github.ref_name }}-${{ matrix.platform }}.zip

@@ -1,15 +1,15 @@
 module github.com/MarchSnow-1/OptiRoute
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/donnie4w/go-logger v0.28.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
-	golang.org/x/net v0.60.0
+	golang.org/x/net v0.62.0
 )
 
 require (
 	github.com/donnie4w/gofer v0.1.8 // indirect
 	github.com/google/btree v1.1.3 // indirect
-	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 )

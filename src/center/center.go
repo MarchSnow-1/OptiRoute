@@ -879,18 +879,18 @@ func (s *CenterServer) handleTopoQuery(conn *websocket.Conn) {
 }
 
 // buildItems 构造节点的混合探测项列表（真实项 + FAKE 项）
-// 真实项按该节点自己的 ProbeProto 生成，icmp 时端口取 0
+// 真实项按该节点自己的 ProbeProto 生成，ICMP 允许省略端口，探测项端口取 0
 // 按节点的 ProbeMode 过滤：fakeip 不生成真实项（即使 probe_port 非空）、direct 仅真实项、mixed 两者
 // 真实项在洗牌前位于下标 0，完整走完洗牌后位置不再指示哪一项是真实 IP
 // 调用方需持有 record.mu
 // buildItems builds the mixed probe item list of a node, real items plus FAKE items
-// The real item is generated from the ProbeProto of that node, with port 0 for icmp
+// The real item uses the node's ProbeProto, and ICMP uses port 0 even when the node omits the port
 // The node's ProbeMode filters the result: fakeip generates no real item even with a non-empty probe_port, direct keeps real items only and mixed keeps both
 // The real item sits at index 0 before the shuffle, and once the shuffle runs to the end the position no longer indicates which item is the real IP
 // The caller must hold record.mu
 func (s *CenterServer) buildItems(r *EdgeRecord) []protocol.ProbeItemInfo {
 	items := make([]protocol.ProbeItemInfo, 0, 1+len(r.FakeItems))
-	if r.ProbePort > 0 && r.ProbeMode != "fakeip" {
+	if r.ProbeMode != "fakeip" && (r.ProbePort > 0 || r.ProbeProto == "icmp") {
 		proto := r.ProbeProto
 		if proto == "" {
 			proto = "udp"

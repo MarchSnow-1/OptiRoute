@@ -1,7 +1,7 @@
-// 本文件覆盖 Center 的注册字段校验、节点地址校验、注册限速、探测项洗牌与 Server 记录清理
+// 本文件覆盖 Center 的注册字段校验、节点地址校验、注册限速、探测项构建与洗牌、Server 记录清理
 // 这些用例针对不依赖 WebSocket 连接的纯函数与内存状态，因此可以直接构造 CenterServer 调用
 // 文件头注释与函数注释均中英双语，便于后续维护者对照
-// This file covers registration field validation, node address validation, the registration rate limit, probe item shuffling and Server record cleanup in the Center
+// This file covers registration field validation, node address validation, registration rate limits, probe item construction and shuffling, and Server record cleanup in the Center
 // These cases target pure functions and in-memory state that need no WebSocket connection, so a CenterServer can be built directly and called
 // Both the file header and the function comments are bilingual, so a later maintainer can read them side by side
 
@@ -28,6 +28,37 @@ func validRegister() protocol.RegisterPayload {
 		FakeItems: []protocol.FakeItemReport{{
 			IP: "192.0.2.99", Proto: "tcp", Port: 443, Weight: 1,
 		}},
+	}
+}
+
+// TestBuildItemsICMPWithoutPort 验证省略端口时只有 direct 和 mixed 模式包含真实 ICMP 探测项
+// TestBuildItemsICMPWithoutPort checks that only direct and mixed modes include a real ICMP probe when the port is omitted
+func TestBuildItemsICMPWithoutPort(t *testing.T) {
+	s := New(&config.Config{})
+	for _, mode := range []string{"direct", "mixed", "fakeip"} {
+		t.Run(mode, func(t *testing.T) {
+			req := validRegister()
+			req.ProbeProto, req.ProbePort, req.ProbeMode = "icmp", 0, mode
+			if err := normalizeAndValidateRegister(&req); err != nil {
+				t.Fatal(err)
+			}
+			items := s.buildItems(&EdgeRecord{
+				IP: req.IP, ProbeProto: req.ProbeProto, ProbePort: req.ProbePort,
+				ProbeMode: req.ProbeMode, FakeItems: req.FakeItems,
+			})
+			real := 0
+			for _, item := range items {
+				if item.IsReal {
+					real++
+					if item.IP != req.IP || item.Proto != "icmp" || item.Port != 0 {
+						t.Fatalf("真实探测项错误 / invalid real probe: %+v", item)
+					}
+				}
+			}
+			if (mode == "fakeip" && real != 0) || (mode != "fakeip" && real != 1) {
+				t.Fatalf("真实探测项数量错误 / unexpected real probe count: %d", real)
+			}
+		})
 	}
 }
 

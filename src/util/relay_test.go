@@ -93,3 +93,52 @@ func TestRelayWithIdleClosesIdleConnections(t *testing.T) {
 		t.Fatal("expected write to closed relay side to fail")
 	}
 }
+
+// 模拟最后一次读同时返回数据和 EOF，以及写入部分数据后出错
+// Simulate data arriving with EOF and an error after a partial write
+type relayEndpoint struct {
+	net.Conn
+	data    string
+	got     string
+	partial bool
+}
+
+func (c *relayEndpoint) Close() error { return nil }
+func (c *relayEndpoint) Read(p []byte) (int, error) {
+	n := copy(p, c.data)
+	c.data = ""
+	if c.partial && n > 0 {
+		return n, nil
+	}
+	return n, io.EOF
+}
+func (c *relayEndpoint) Write(p []byte) (int, error) {
+	if c.partial {
+		c.got += string(p[:1])
+		return 1, io.ErrClosedPipe
+	}
+	c.got += string(p)
+	return len(p), nil
+}
+
+func TestRelayFinalReadAndPartialWrite(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		a, b := &relayEndpoint{data: "example", partial: partial}, &relayEndpoint{partial: partial}
+		var count atomic.Int64
+		Relay(a, b, &count)
+		want := "example"
+		if partial {
+			want = "e"
+		}
+		if b.got != want || count.Load() != int64(len(want)) {
+			t.Errorf("got %q (%d), want %q", b.got, count.Load(), want)
+		}
+	}
+}
+
+func BenchmarkRelayShort(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		Relay(&relayEndpoint{data: "example"}, &relayEndpoint{}, nil)
+	}
+}

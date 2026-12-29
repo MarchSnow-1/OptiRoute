@@ -87,25 +87,30 @@ func RelayWithIdle(a, b net.Conn, bytesCounter *atomic.Int64, idleTimeout time.D
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := src.Read(buf)
-			if err != nil {
-				break
-			}
+			// 同一次读取可能同时返回有效数据和 EOF，先转发已读字节
+			// A read can return data with EOF, so forward the bytes first
 			if n > 0 {
 				touch()
 				if idleTimeout > 0 {
 					dst.SetWriteDeadline(time.Now().Add(idleTimeout))
 				}
-				if _, werr := dst.Write(buf[:n]); werr != nil {
+				written, werr := dst.Write(buf[:n])
+				if written > 0 {
+					touch()
+					if bytesCounter != nil {
+						bytesCounter.Add(int64(written))
+					}
+				}
+				if werr != nil || written != n {
 					break
 				}
-				touch()
-				if bytesCounter != nil {
-					bytesCounter.Add(int64(n))
-				}
+			}
+			if err != nil {
+				break
 			}
 		}
-		// src.Read 返回错误时走到这里，EOF 与连接被关闭导致的读错误在这一层不做区分
-		// Both EOF and the read error caused by a closed connection report through src.Read and land here, and this level does not tell them apart
+		// 读写失败和 EOF 共用半关闭路径
+		// Read failures, write failures and EOF share the half-close path
 		if tcp, ok := dst.(*net.TCPConn); ok {
 			tcp.CloseWrite()
 		} else {

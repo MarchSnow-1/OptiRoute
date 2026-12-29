@@ -6,13 +6,59 @@
 package edge
 
 import (
+	"encoding/json"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/MarchSnow-1/OptiRoute/config"
 	"github.com/MarchSnow-1/OptiRoute/protocol"
 	"github.com/MarchSnow-1/OptiRoute/util"
 )
+
+// 两个节点共享探测地址，提前取整会将警告节点的得分从 3.04 降至 1，使它错误地胜过 2 毫秒的节点
+// Two nodes share a probe address and early truncation drops the warning score from 3.04 to 1, incorrectly beating the 2 ms node
+func TestBootstrapPreservesFractionalRTTThroughPenalty(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Self.UUID = "example"
+	n := NewNode(cfg, "example")
+	n.auth.UpdateSecret(make([]byte, 32), 60, 1)
+	n.cc = newDispatchableClient()
+	deliverTopoResponse(t, n.cc, `{"nodes":[],"bw_warning_penalty":1.6}`)
+	n.topo.Update([]protocol.NodeInfo{
+		{UUID: "example-1", IP: "192.0.2.1", BWStatus: "warning", Items: []protocol.ProbeItemInfo{{IP: "192.0.2.3", Proto: "icmp", Weight: 1.9}}},
+		{UUID: "example-2", IP: "192.0.2.2", Items: []protocol.ProbeItemInfo{{IP: "192.0.2.3", Proto: "icmp", Weight: 2}}},
+	})
+	server, client := net.Pipe()
+	defer client.Close()
+	go n.handleBootstrap(server)
+	data, err := util.ReadFrame(client, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []protocol.ProbeItem
+	if err := json.Unmarshal(data, &items); err != nil || len(items) != 1 {
+		t.Fatalf("探测列表异常 / unexpected probe list %s (%v)", data, err)
+	}
+	results, err := json.Marshal([]protocol.ProbeResult{{Code: items[0].Code, RTTMs: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := util.WriteFrameWithDeadline(client, results, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	data, err = util.ReadFrame(client, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var redirect protocol.RedirectCommand
+	if err := json.Unmarshal(data, &redirect); err != nil {
+		t.Fatal(err)
+	}
+	if redirect.TargetIP != "192.0.2.2" {
+		t.Fatalf("目标地址错误 / unexpected target %s", redirect.TargetIP)
+	}
+}
 
 // TestBootstrapLimiterPerIPWindow 验证限速器在上限内放行、超过上限拒绝同一 IP，且不影响其它 IP
 // 计数按固定窗口统计，因此本用例只覆盖单个窗口内到达上限的行为

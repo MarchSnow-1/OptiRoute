@@ -334,7 +334,7 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 	bwPenalty := n.ccClient().GetBWWarningPenalty()
 	type candidate struct {
 		node     protocol.NodeInfo
-		totalRTT int64
+		totalRTT float64
 	}
 	candidates := make([]candidate, 0, len(probeItems))
 	overloaded := make([]candidate, 0)
@@ -347,16 +347,13 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 			continue // 该项不可达（缺省=失败） / the item is unreachable, an absent result counts as a failure
 		}
 		for _, ci := range entries {
-			var totalRTT int64
-			if ci.item.IsReal {
-				// 真实项：前端段 × weight_real，origin RTT 不乘权重
-				// Real item: the front segment is multiplied by weight_real and the origin RTT is not
-				totalRTT = int64(float64(clientRTT)*ci.item.Weight) + ci.node.RTTToOriginMs
-			} else {
-				// FAKE 项：整个前端过程 × weight，origin RTT 不乘权重
-				// FAKE item: the whole front segment is multiplied by weight and the origin RTT is not
-				totalRTT = int64(float64(clientRTT+ci.item.EffectiveRTT())*ci.item.Weight) + ci.node.RTTToOriginMs
+			// 只对前端段加权，保留小数至选路结束，避免带宽惩罚放大截断误差
+			// Weight only the front segment and keep fractions through selection so the bandwidth penalty cannot amplify truncation errors
+			frontRTT := float64(clientRTT)
+			if !ci.item.IsReal {
+				frontRTT += float64(ci.item.EffectiveRTT())
 			}
+			totalRTT := frontRTT*ci.item.Weight + float64(ci.node.RTTToOriginMs)
 			if ci.node.BWStatus == "overloaded" {
 				overloaded = append(overloaded, candidate{node: ci.node, totalRTT: totalRTT})
 				continue
@@ -364,7 +361,7 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 			// BW 惩罚是节点级：带宽受限影响该节点所有转发流量，与赢家项类型无关
 			// The bandwidth penalty is node-level: a bandwidth-limited node affects all its forwarding traffic regardless of which item wins
 			if ci.node.BWStatus == "warning" && bwPenalty > 0 {
-				totalRTT = int64(float64(totalRTT) * bwPenalty)
+				totalRTT *= bwPenalty
 			}
 			candidates = append(candidates, candidate{node: ci.node, totalRTT: totalRTT})
 		}
@@ -410,5 +407,5 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 		return
 	}
 
-	logx.Infof(KeyBootstrapCompleted, remote, best.UUID, candidates[0].totalRTT)
+	logx.Infof(KeyBootstrapCompleted, remote, best.UUID, int64(candidates[0].totalRTT))
 }

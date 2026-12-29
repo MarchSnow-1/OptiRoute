@@ -99,6 +99,8 @@ The Edge runs an independent health check per configured FAKE-IP (5s scan interv
 
 ## Routing Calculation
 
+Edge keeps fractional milliseconds through weighting, bandwidth penalties and candidate comparison, while the completion log displays whole milliseconds
+
 The bootstrap node computes total latency per probe item by type and picks the minimum:
 
 - Real items: $RTT_{Total} = RTT_{Client \to Edge} \times weight + RTT_{Edge \to Origin}$

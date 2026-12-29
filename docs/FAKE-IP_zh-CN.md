@@ -99,6 +99,8 @@ EDGE 对每个配置的 FAKE-IP 运行独立健康检查 (5s 扫描节拍):
 
 ## 选路计算
 
+Edge 在加权、应用带宽惩罚和比较候选节点时保留毫秒的小数部分，引导完成日志仅显示整数毫秒
+
 引导节点对每个探测项按类型计算全链路延迟, 取最小者:
 
 - 真实项: $RTT_{Total} = RTT_{Client \to Edge} \times weight + RTT_{Edge \to Origin}$

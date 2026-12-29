@@ -170,7 +170,9 @@ Token 格式为 `v2:<base64url(json)>`，JSON 内包含：
 - `addr.go`：IPv4/IPv6/域名拼接
 - `framing.go`：帧读写、写超时
 - `probe.go`：TCP/UDP/ICMP 探测
-- `relay.go`：双向透传与空闲超时
+- `relay.go` 转发与 EOF 一同返回的数据，按实际写入字节计数，包含部分写入
+- 两个方向各从共享池借用一个 32 KiB 缓冲区，在该方向转发结束时归还
+- 关闭空闲检查时，转发循环跳过活动时间记录和监控通道分配
 
 核心函数：
 

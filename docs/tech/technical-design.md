@@ -170,7 +170,9 @@ Files:
 * `addr.go`: IPv4/IPv6/domain host-port joining
 * `framing.go`: frame read/write and write timeouts
 * `probe.go`: TCP/UDP/ICMP probing
-* `relay.go`: bidirectional forwarding and idle timeouts
+* `relay.go` forwards data returned alongside EOF and counts bytes actually written, including partial writes
+* Each direction borrows a 32 KiB buffer from a shared pool and returns it when forwarding ends
+* With idle checks disabled, the relay skips activity timestamps and the idle monitor channel
 
 Core functions:
 

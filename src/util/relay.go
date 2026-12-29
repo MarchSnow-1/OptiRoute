@@ -31,6 +31,10 @@ const idleCheckDivisor = 4
 // minIdleCheckInterval is the lower bound of the idle check interval, which keeps a very small idleTimeout from waking the loop too often
 const minIdleCheckInterval = 10 * time.Millisecond
 
+// 每个方向独占一个缓冲区，仅读出本次读取填充的部分
+// Each direction owns a buffer and forwards only the bytes filled by the current read
+var relayBuffers = sync.Pool{New: func() any { return new([32 * 1024]byte) }}
+
 // RelayWithIdle 在 Relay 基础上支持空闲超时，空闲的判定以连接为单位而非以方向为单位
 // 两个方向的任何一次读写都会续期空闲计时，因此只有两个方向都静默达到 idleTimeout 时才关闭连接：这样纯下行的长连接不会因为上行静默而被截断
 // 另一个方向仍有数据时本方向的读可以一直阻塞，由空闲检查在超时后关闭两侧连接把它解除
@@ -51,11 +55,17 @@ func RelayWithIdle(a, b net.Conn, bytesCounter *atomic.Int64, idleTimeout time.D
 	// lastActivity 记录两个方向最近一次成功读写的时刻，供空闲检查判断整条连接是否静默
 	// lastActivity records the instant of the most recent successful read or write in either direction, which the idle check reads to judge whether the whole connection is silent
 	var lastActivity atomic.Int64
-	lastActivity.Store(time.Now().UnixNano())
-	touch := func() { lastActivity.Store(time.Now().UnixNano()) }
+	touch := func() {
+		if idleTimeout > 0 {
+			lastActivity.Store(time.Now().UnixNano())
+		}
+	}
 
-	stopIdleCheck := make(chan struct{})
+	var stopIdleCheck chan struct{}
 	if idleTimeout > 0 {
+		touch()
+		stopIdleCheck = make(chan struct{})
+		defer close(stopIdleCheck)
 		go func() {
 			interval := idleTimeout / idleCheckDivisor
 			if interval < minIdleCheckInterval {
@@ -84,9 +94,10 @@ func RelayWithIdle(a, b net.Conn, bytesCounter *atomic.Int64, idleTimeout time.D
 
 	copy := func(dst, src net.Conn) {
 		defer wg.Done()
-		buf := make([]byte, 32*1024)
+		buf := relayBuffers.Get().(*[32 * 1024]byte)
+		defer relayBuffers.Put(buf)
 		for {
-			n, err := src.Read(buf)
+			n, err := src.Read(buf[:])
 			// 同一次读取可能同时返回有效数据和 EOF，先转发已读字节
 			// A read can return data with EOF, so forward the bytes first
 			if n > 0 {
@@ -122,7 +133,6 @@ func RelayWithIdle(a, b net.Conn, bytesCounter *atomic.Int64, idleTimeout time.D
 	go copy(b, a)
 
 	wg.Wait()
-	close(stopIdleCheck)
 	a.Close()
 	b.Close()
 }

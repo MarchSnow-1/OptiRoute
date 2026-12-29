@@ -207,11 +207,16 @@ func (a *ClientAgent) doAccessFlow(ctx context.Context, remote string) (net.Conn
 	timeout := time.Duration(a.cfg.Self.ConnectTimeoutMs) * time.Millisecond
 
 	bootstrapAddr := util.JoinHostPort(a.cfg.Remote.BootstrapAddr, a.cfg.Remote.BootstrapPort)
-	bootstrapConn, err := net.DialTimeout("tcp", bootstrapAddr, timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	bootstrapConn, err := dialer.DialContext(ctx, "tcp", bootstrapAddr)
 	if err != nil {
 		return nil, errf(KeyBootstrapDialFailed, err)
 	}
 	defer bootstrapConn.Close()
+	// 拨号成功后由取消回调关闭引导连接，中断阻塞的帧读写
+	// After dialing, close the bootstrap connection on cancellation to interrupt blocked frame I/O
+	stopClose := context.AfterFunc(ctx, func() { bootstrapConn.Close() })
+	defer stopClose()
 
 	if err := util.WriteWithDeadline(bootstrapConn, protocol.InitConnectMagic, timeout); err != nil {
 		return nil, errf(KeyMagicWriteFailed, err)

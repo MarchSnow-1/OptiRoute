@@ -9,12 +9,58 @@ package agent
 
 import (
 	"context"
+	"io"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/MarchSnow-1/OptiRoute/config"
+	"github.com/MarchSnow-1/OptiRoute/protocol"
 )
+
+// 引导节点收到 Magic 后不回包，取消接入应中断读等待
+// Cancellation should interrupt the read when the bootstrap peer receives Magic and stays silent
+func TestCancelPendingBootstrap(t *testing.T) {
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := unreachableClientConfig()
+	cfg.Remote.BootstrapAddr = "127.0.0.1"
+	cfg.Remote.BootstrapPort = ln.Addr().(*net.TCPAddr).Port
+	cfg.Self.ConnectTimeoutMs = 30000
+	a := NewClientAgent(cfg, "example")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := a.doAccessFlow(ctx, "example")
+		if conn != nil {
+			conn.Close()
+		}
+		done <- err
+	}()
+	ln.SetDeadline(time.Now().Add(5 * time.Second))
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(peer, make([]byte, len(protocol.InitConnectMagic))); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("取消接入后仍成功 / Access succeeded after cancellation")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消未中断引导握手 / Cancellation did not interrupt bootstrap")
+	}
+}
 
 // unreachableClientConfig 返回一份引导地址不可达的 client 配置，连接超时取 300 毫秒
 // unreachableClientConfig returns a client configuration whose bootstrap address is unreachable, with a connect timeout of 300 milliseconds

@@ -1,7 +1,9 @@
-// 本文件实现链路探活：以 1s 节拍对源站做一次 TCP 握手探测，把成功样本的 RTT 与成败结果分别存入滑动窗口，供 CenterClient 上报窗口平均 RTT
+// 本文件每秒采样一次源站 TCP 握手，优先使用近期业务拨号，缺少有效样本时主动探测
+// 成功样本的 RTT 与成败结果分别进入滑动窗口，供 CenterClient 上报窗口平均 RTT
 // 探测结果同时用于计算窗口丢包率，超过阈值时打印告警；窗口长度取 rtt_window_s，两个窗口都按同一长度裁剪，因此平均 RTT 与丢包率覆盖的时间跨度一致
 //
-// This file implements link probing: it performs one TCP handshake probe to the origin every 1s and stores the RTT of a successful sample and the success flag in sliding windows, which CenterClient reports as the windowed average RTT
+// This file samples origin TCP handshakes once per second, using a recent business dial when available and actively probing otherwise
+// Separate windows track successful RTTs and probe outcomes for CenterClient reporting
 // The probe results also feed the windowed loss rate whose breach of the threshold raises a warning; the window length comes from rtt_window_s and both windows are trimmed to it, so the average RTT and the loss rate cover the same span
 package edge
 
@@ -25,6 +27,8 @@ type Monitor struct {
 	probeResults []bool    // 滑动窗口内的探测结果（true=成功, false=丢包） / probe results inside the sliding window, true for success and false for loss
 	lastLossWarn time.Time // 上次链路状态日志时间，用于限制日志频率 / time of the last link status log, used to limit how often it is written
 	linkStatus   protocol.LinkStatus
+	dialAt       time.Time
+	dialRTT      time.Duration
 }
 
 // NewMonitor 构造 Monitor，窗口在首次探测时按需增长
@@ -65,8 +69,8 @@ func (m *Monitor) AverageRTT() int64 {
 	return sum / int64(len(m.rttWindow))
 }
 
-// runMonitor 以 1s 节拍执行源站探测，直到 ctx 结束
-// runMonitor probes the origin on a 1s beat until ctx ends
+// runMonitor 每个采样周期最多记录一次握手，避免高频业务挤占窗口
+// runMonitor records at most one handshake per interval so busy periods do not dominate the window
 func runMonitor(ctx context.Context, m *Monitor) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -81,12 +85,35 @@ func runMonitor(ctx context.Context, m *Monitor) {
 	}
 }
 
-// probe 执行一次源站 TCP 探测，记录结果与 RTT，并在丢包率超阈值时打印告警
-// 握手失败时只追加失败标记，不写入 RTT 样本；RTT 取握手开始的时刻到 Dial 返回之间的毫秒数
-//
-// probe performs one TCP probe to the origin, records the result and the RTT, and logs a warning when the loss rate exceeds the threshold
-// A failed handshake only appends a failure flag without an RTT sample, and the RTT is measured in milliseconds from the start of the handshake to the return of Dial
+// 只有最近一次拨号成功且符合监控超时才复用，失败或超时后由下一次主动探测确认
+// 复用同一源站的握手可以减少额外连接对 Server Agent 认证限额的占用
+// Reuse only the latest successful dial within the monitor timeout and actively check after a failed or slow dial
+// Reusing a handshake to the same origin avoids spending another Server Agent authentication slot
+func (m *Monitor) observeDial(start time.Time, ok bool) {
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dialAt = time.Time{}
+	if ok && now.Sub(start) <= time.Duration(m.node.cfg.Self.MonitorProbeTimeoutMs)*time.Millisecond {
+		m.dialAt, m.dialRTT = now, now.Sub(start)
+	}
+}
+
+func (m *Monitor) takeDial() (time.Duration, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := m.dialAt
+	m.dialAt = time.Time{}
+	return m.dialRTT, !at.IsZero() && time.Since(at) < time.Second
+}
+
+// 无可复用的握手时主动拨号，取消引起的错误不计入丢包
+// Dial when no recent handshake is available and exclude cancellation errors from loss accounting
 func (m *Monitor) probe(ctx context.Context) {
+	if elapsed, ok := m.takeDial(); ok {
+		m.record(elapsed.Milliseconds(), true)
+		return
+	}
 	cfg := m.node.cfg
 	addr := util.JoinHostPort(cfg.Remote.OriginAddr, cfg.Remote.OriginPort)
 
@@ -98,21 +125,24 @@ func (m *Monitor) probe(ctx context.Context) {
 		return
 	}
 	rtt := time.Since(start).Milliseconds()
+	if err == nil {
+		conn.Close()
+	}
+	m.record(rtt, err == nil)
+}
 
+func (m *Monitor) record(rtt int64, success bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if err != nil {
-		m.probeResults = append(m.probeResults, false)
-	} else {
-		conn.Close()
+	if success {
 		m.rttWindow = append(m.rttWindow, rtt)
-		m.probeResults = append(m.probeResults, true)
 	}
+	m.probeResults = append(m.probeResults, success)
 
 	// 统一裁剪滑动窗口
 	// Trim both sliding windows to the configured length
-	maxSamples := cfg.Self.RTTWindowS
+	maxSamples := m.node.cfg.Self.RTTWindowS
 	if len(m.rttWindow) > maxSamples {
 		m.rttWindow = m.rttWindow[len(m.rttWindow)-maxSamples:]
 	}

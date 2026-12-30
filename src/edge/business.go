@@ -140,8 +140,12 @@ func (n *Node) handleBusiness(conn net.Conn, alreadyRead []byte, deadline time.T
 	}
 
 	originAddr := util.JoinHostPort(n.cfg.Remote.OriginAddr, n.cfg.Remote.OriginPort)
+	dialStart := time.Now()
 	originConn, err := net.DialTimeout("tcp", originAddr,
 		time.Duration(n.cfg.Self.ConnectTimeoutMs)*time.Millisecond)
+	if n.monitor != nil {
+		n.monitor.observeDial(dialStart, err == nil)
+	}
 	if err != nil {
 		logx.Warnf(KeyBusinessDialOriginFailed, remote, err)
 		return

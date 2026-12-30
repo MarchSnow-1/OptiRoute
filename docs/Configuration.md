@@ -97,7 +97,7 @@ For suggestions, feel free to open an [Issue](https://github.com/MarchSnow-1/Opt
 | self.topo_cache_dir | ./cache | Topology cache directory; empty = no caching (recommended for container environments); the directory is created on the first write when it does not exist |
 | self.center_connect_retry_count | 3 | Total number of connect attempts towards the center node at startup, counting the first one; it is not a number of retries on top of a first attempt |
 | self.center_connect_retry_interval_s | 5 | Interval between retries (seconds) |
-| self.monitor_probe_timeout_ms | 2000 | Origin TCP probe timeout in milliseconds. Edge schedules one probe per second. Probes reaching Server Agent share its per-source limit of 30 incoming connections per 10 seconds with business connections. |
+| self.monitor_probe_timeout_ms | 2000 | Origin TCP probe timeout in milliseconds, each second Edge reuses the latest business dial when it succeeded within this timeout and finished less than one second ago, otherwise it probes actively, active probes and business connections share the Server Agent limit of 30 connections per source IP per 10 seconds |
 | self.log_level | info | Log level: debug / info / warn / error |
 | remote.center_addr | 203.0.113.1 | Center node IP; IPv6 must use brackets |
 | remote.center_port | 7000 | Center node port |

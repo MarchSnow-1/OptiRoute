@@ -70,3 +70,35 @@ func TestCanceledProbeListeners(t *testing.T) {
 		})
 	}
 }
+
+// 一个周期只使用最近的成功样本，后续失败、超时或过期会恢复主动探测
+// Only the most recent successful sample is reusable and failure, timeout or expiry restores active probing
+func TestOriginDialSampling(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Self.MonitorProbeTimeoutMs = 1000
+	cfg.Self.RTTWindowS = 2
+	m := NewMonitor(NewNode(cfg, "example"))
+	m.observeDial(time.Now().Add(-20*time.Millisecond), true)
+	m.observeDial(time.Now().Add(-5*time.Millisecond), true)
+	want := m.dialRTT.Milliseconds()
+	m.probe(t.Context())
+	if len(m.probeResults) != 1 || !m.probeResults[0] || m.AverageRTT() != want {
+		t.Fatal("业务样本未进入窗口 / missing business sample")
+	}
+	if _, ok := m.takeDial(); ok {
+		t.Fatal("重复使用样本 / sample consumed twice")
+	}
+	m.observeDial(time.Now(), true)
+	m.observeDial(time.Now(), false)
+	if _, ok := m.takeDial(); ok {
+		t.Fatal("失败后复用了旧样本 / stale sample after failure")
+	}
+	m.observeDial(time.Now().Add(-2*time.Second), true)
+	if _, ok := m.takeDial(); ok {
+		t.Fatal("超时样本被复用 / slow dial reused")
+	}
+	m.dialAt = time.Now().Add(-2 * time.Second)
+	if _, ok := m.takeDial(); ok {
+		t.Fatal("过期样本被复用 / expired sample reused")
+	}
+}

@@ -238,6 +238,8 @@ The package contains multiple files, organized by responsibility:
 After binding the business port, Edge starts its probe listener and the origin monitor before entering the accept loop.
 Cancellation closes idle listeners and interrupts the monitor's pending dial so shutdown does not depend on incoming traffic.
 The monitor updates the sample window and link status under one lock.
+Each tick consumes at most one recent successful origin dial, measuring only TCP establishment before authentication and PPv2.
+Missing, failed, expired or slow dials trigger an active probe, so idle sessions still get fresh measurements.
 
 | Function              | Description                                    |
 | --------------------- | ---------------------------------------------- |

@@ -97,7 +97,7 @@ OptiRoute 使用 JSON 配置文件, 通过 `--config-path=config.json` 启动
 | self.topo_cache_dir | ./cache | 拓扑缓存目录, 空值或不填=不缓存 (容器环境推荐留空); 目录不存在时由首次写盘创建 |
 | self.center_connect_retry_count | 3 | 启动时连接中心节点的总尝试次数, 含第一次; 它不是「第一次之外再重试几次」 |
 | self.center_connect_retry_interval_s | 5 | 每次重试间隔 (秒) |
-| self.monitor_probe_timeout_ms | 2000 | 源站 TCP 探测超时（毫秒），Edge 每秒调度一次探测，到达 Server Agent 的探测连接与业务连接共用每来源 IP 每 10 秒 30 次的接入限额 |
+| self.monitor_probe_timeout_ms | 2000 | 源站 TCP 探测超时（毫秒），Edge 每秒采样，若最近一次业务拨号在该超时内成功且完成未满一秒则复用该样本，否则主动探测，主动探测和业务连接共用 Server Agent 每来源 IP 每 10 秒 30 次的接入限额 |
 | self.log_level | info | 日志级别: debug / info / warn / error |
 | remote.center_addr | 203.0.113.1 | 中心节点的 IP 地址, IPv6 需加方括号 |
 | remote.center_port | 7000 | 中心节点的端口 |

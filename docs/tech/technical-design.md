@@ -169,6 +169,8 @@ Files:
 
 * `addr.go`: IPv4/IPv6/domain host-port joining
 * `framing.go`: frame read/write and write timeouts
+* `WriteFrame` submits the length and payload via `net.Buffers` so TCP can use vectored I/O without copying the payload into a combined frame
+* The writer pool reuses the header and slice descriptors and clears payload references on both success and failure
 * `probe.go`: TCP/UDP/ICMP probing
 * `relay.go` forwards data returned alongside EOF and counts bytes actually written, including partial writes
 * Each direction borrows a 32 KiB buffer from a shared pool and returns it when forwarding ends

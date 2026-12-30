@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"sync"
 	"time"
 )
 
@@ -18,6 +19,16 @@ import (
 // A payload above it fails before the header goes out, and a length field above it fails the read, so the buffer allocated for one frame stays within 1 MB
 const MaxFrameSize = 1 << 20
 
+// WriteTo 会消耗切片，保留底层数组以便每次写入前重建视图
+// WriteTo consumes the slice, so keep the array to rebuild the view before each write
+type frameWriter struct {
+	header [4]byte
+	parts  [2][]byte
+	view   net.Buffers
+}
+
+var frameWriters = sync.Pool{New: func() any { return new(frameWriter) }}
+
 // WriteFrame 将数据以「4字节大端长度 + 数据」格式写入连接
 // 长度取 len(data)，超过 MaxFrameSize 的实参在写头部之前就报错，连接上不留下字节
 // WriteFrame writes data to the connection as a 4-byte big-endian length followed by the payload
@@ -26,12 +37,23 @@ func WriteFrame(conn net.Conn, data []byte) error {
 	if len(data) > MaxFrameSize {
 		return errf(KeyFrameTooLarge, len(data))
 	}
-	hdr := make([]byte, 4)
-	binary.BigEndian.PutUint32(hdr, uint32(len(data)))
-	if _, err := conn.Write(hdr); err != nil {
-		return err
+	w := frameWriters.Get().(*frameWriter)
+	binary.BigEndian.PutUint32(w.header[:], uint32(len(data)))
+	// 支持向量写入的 TCP 连接可一起提交帧头与载荷，避免拼接时复制载荷
+	// TCP connections with vectored I/O can submit both slices together without copying the payload
+	w.parts[0], w.parts[1] = w.header[:], data
+	w.view = w.parts[:]
+	if len(data) == 0 {
+		w.view = w.parts[:1]
 	}
-	_, err := conn.Write(data)
+	n, err := w.view.WriteTo(conn)
+	// 部分写入失败时也要解除对调用方载荷的引用
+	// Release the caller's payload even after a partial write failure
+	clear(w.parts[:])
+	frameWriters.Put(w)
+	if err == nil && n != int64(4+len(data)) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

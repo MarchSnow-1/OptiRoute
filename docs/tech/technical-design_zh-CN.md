@@ -169,6 +169,8 @@ Token 格式为 `v2:<base64url(json)>`，JSON 内包含：
 
 - `addr.go`：IPv4/IPv6/域名拼接
 - `framing.go`：帧读写、写超时
+- `WriteFrame` 通过 `net.Buffers` 提交长度和载荷，支持向量写入的 TCP 连接无需拼接复制载荷
+- 写入池复用帧头和切片描述符，成功和失败时均清除载荷引用
 - `probe.go`：TCP/UDP/ICMP 探测
 - `relay.go` 转发与 EOF 一同返回的数据，按实际写入字节计数，包含部分写入
 - 两个方向各从共享池借用一个 32 KiB 缓冲区，在该方向转发结束时归还

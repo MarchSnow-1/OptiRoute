@@ -5,8 +5,39 @@ package util
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net"
 	"testing"
 )
+
+// 模拟帧头发出后载荷只写出一部分，检查错误是否传递给调用方
+// Simulate a partial payload write after the header and check error propagation
+type partialPayloadConn struct {
+	net.Conn
+	calls int
+	err   error
+}
+
+func (c *partialPayloadConn) Write(p []byte) (int, error) {
+	c.calls++
+	if c.calls == 1 {
+		return len(p), nil
+	}
+	return 1, c.err
+}
+
+func TestFramePartialPayload(t *testing.T) {
+	for _, failure := range []error{nil, io.ErrClosedPipe} {
+		conn := &partialPayloadConn{err: failure}
+		want := failure
+		if want == nil {
+			want = io.ErrShortWrite
+		}
+		if err := WriteFrame(conn, []byte("example")); err != want {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+}
 
 func TestTCPFrameBoundaries(t *testing.T) {
 	sender, receiver := benchmarkTCPPair(t)

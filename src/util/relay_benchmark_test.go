@@ -55,7 +55,7 @@ func BenchmarkTCPRelay(b *testing.B) {
 	}
 }
 
-func benchmarkTCPPair(b *testing.B) (net.Conn, net.Conn) {
+func benchmarkTCPPair(b testing.TB) (net.Conn, net.Conn) {
 	b.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

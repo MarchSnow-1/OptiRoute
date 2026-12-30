@@ -76,7 +76,7 @@ func runMonitor(ctx context.Context, m *Monitor) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.probe()
+			m.probe(ctx)
 		}
 	}
 }
@@ -86,13 +86,17 @@ func runMonitor(ctx context.Context, m *Monitor) {
 //
 // probe performs one TCP probe to the origin, records the result and the RTT, and logs a warning when the loss rate exceeds the threshold
 // A failed handshake only appends a failure flag without an RTT sample, and the RTT is measured in milliseconds from the start of the handshake to the return of Dial
-func (m *Monitor) probe() {
+func (m *Monitor) probe(ctx context.Context) {
 	cfg := m.node.cfg
 	addr := util.JoinHostPort(cfg.Remote.OriginAddr, cfg.Remote.OriginPort)
 
 	start := time.Now()
 	timeout := time.Duration(cfg.Self.MonitorProbeTimeoutMs) * time.Millisecond
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 	rtt := time.Since(start).Milliseconds()
 
 	m.mu.Lock()
@@ -116,25 +120,21 @@ func (m *Monitor) probe() {
 		m.probeResults = m.probeResults[len(m.probeResults)-maxSamples:]
 	}
 
-	// 从 probeResults 计算丢包率
 	// 从 probeResults 计算丢包率，并据此更新链路状态
 	// The loss rate is computed from probeResults and the link status follows it
-	m.judgeLinkStatus()
+	m.judgeLinkStatusLocked()
 }
 
-// judgeLinkStatus 依窗口内的丢包率重新判定链路状态，并在状态变迁时记日志
+// judgeLinkStatusLocked 由持锁的探测循环调用，依窗口内的丢包率重新判定链路状态，并在状态变迁时记日志
 // 判据是「窗口内丢包率严格大于 loss_rate_threshold 即 unstable」，等于阈值不算超阈值
 // 日志只在状态变迁时打印，并用最小间隔限制频率，避免链路在阈值附近反复抖动时把日志刷满
 // 该状态只用于观测与日志，不参与选路，因此这里不读写任何选路相关字段
 //
-// judgeLinkStatus decides the link status again from the loss rate inside the window and logs a transition
+// judgeLinkStatusLocked runs with the monitor lock held and decides the link status again from the loss rate inside the window and logs a transition
 // The rule is that a loss rate strictly greater than loss_rate_threshold makes it unstable, so a rate equal to the threshold does not breach it
 // A log line is written on a transition only, with a minimum interval that keeps a link flapping around the threshold from flooding the log
 // The status serves observation and logging only and takes no part in route selection, so no routing field is read or written here
-func (m *Monitor) judgeLinkStatus() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+func (m *Monitor) judgeLinkStatusLocked() {
 	if len(m.probeResults) == 0 {
 		return
 	}

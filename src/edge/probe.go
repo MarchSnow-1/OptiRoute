@@ -108,6 +108,8 @@ func (n *Node) runProbeTCPServer(ctx context.Context) {
 	}
 	logx.Infof(KeyProbeTCPListening, addr)
 	defer ln.Close()
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
 
 	gate := util.NewSemaphore(maxConcurrentHandshakes)
 	limiter := util.NewRateLimiter(probeRateWindow, probeRateMaxPerIP, maxProbeRateIPs)
@@ -165,6 +167,8 @@ func (n *Node) runProbeUDPServer(ctx context.Context) {
 	}
 	logx.Infof(KeyProbeUDPListening, addr)
 	defer pc.Close()
+	stop := context.AfterFunc(ctx, func() { pc.Close() })
+	defer stop()
 
 	buf := make([]byte, 1500)
 	limiter := util.NewRateLimiter(probeRateWindow, probeRateMaxPerIP, maxProbeRateIPs)

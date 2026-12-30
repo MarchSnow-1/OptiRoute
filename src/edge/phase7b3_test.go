@@ -53,7 +53,7 @@ func TestLinkStatusFromLossRate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := monitorWithResults(lossConfig(), c.results)
-			m.judgeLinkStatus()
+			m.judgeLinkStatusLocked()
 			if got := m.LinkStatus(); got != c.want {
 				t.Fatalf("link status = %q, want %q", got, c.want)
 			}
@@ -65,13 +65,13 @@ func TestLinkStatusFromLossRate(t *testing.T) {
 // TestLinkStatusRecovers covers the recovery path from unstable back to stable
 func TestLinkStatusRecovers(t *testing.T) {
 	m := monitorWithResults(lossConfig(), []bool{false, false, false, false})
-	m.judgeLinkStatus()
+	m.judgeLinkStatusLocked()
 	if got := m.LinkStatus(); got != protocol.LinkStatusUnstable {
 		t.Fatalf("link status = %q, want unstable", got)
 	}
 
 	m.probeResults = []bool{true, true, true, true}
-	m.judgeLinkStatus()
+	m.judgeLinkStatusLocked()
 	if got := m.LinkStatus(); got != protocol.LinkStatusStable {
 		t.Fatalf("link status = %q, want stable after recovery", got)
 	}
@@ -97,13 +97,13 @@ func TestLinkStatusDefaultsToStable(t *testing.T) {
 func TestLinkStatusSurvivesMissingThreshold(t *testing.T) {
 	m := &Monitor{linkStatus: protocol.LinkStatusStable}
 	m.probeResults = []bool{false}
-	m.judgeLinkStatus()
+	m.judgeLinkStatusLocked()
 	if got := m.LinkStatus(); got != protocol.LinkStatusUnstable {
 		t.Fatalf("link status = %q, want unstable because an unset threshold counts as 0", got)
 	}
 
 	bare := &Monitor{}
-	bare.judgeLinkStatus()
+	bare.judgeLinkStatusLocked()
 	if got := bare.LinkStatus(); got != "" && got != protocol.LinkStatusStable {
 		t.Fatalf("a Monitor with no window should not invent a status, got %q", got)
 	}

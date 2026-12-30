@@ -67,25 +67,21 @@ func shuffle(items []protocol.ProbeItem) {
 	}
 }
 
-// runBusinessServer 启动业务端口监听，监听失败返回错误（由调用方正常退出）
+// runBusinessServer 在已绑定的端口上接入连接，取消时关闭监听以唤醒 Accept
 // Accept 之后先取握手额度，取不到则直接关闭连接，取到额度才启动 goroutine，并由该 goroutine 负责在退出时释放额度
 //
-// runBusinessServer starts the business port listener and returns an error on a listen failure for the caller to exit normally
+// runBusinessServer accepts on the bound port and closes the listener on cancellation to wake Accept
 // After Accept it takes a handshake slot first and closes the connection when no slot is free, and only starts a goroutine once a slot is held, with that goroutine guaranteeing the slot is released
-func (n *Node) runBusinessServer(ctx context.Context) error {
-	addr := util.JoinHostPort("", n.cfg.Self.BusinessPort)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return errf(KeyBusinessListenFailed, addr, err)
-	}
-	logx.Infof(KeyBusinessPortListening, addr)
+func (n *Node) runBusinessServer(ctx context.Context, ln net.Listener) {
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
 
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			select {
 			case <-ctx.Done():
-				return nil
+				return
 			default:
 				logx.Warnf(KeyBusinessAcceptFailed, err)
 				continue

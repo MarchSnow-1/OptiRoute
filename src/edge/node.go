@@ -8,6 +8,7 @@ package edge
 import (
 	"context"
 	"encoding/hex"
+	"net"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,8 @@ func (n *Node) ccClient() *CenterClient {
 // Start brings an Edge node up: it assembles the components, connects to Center or enters degraded mode, then runs the services until ctx ends
 // A returned error means the node did not become usable: a failed business port listen, or a failed connection without a configured cache dir, or a failed connection whose local cache is unusable, makes Start return early
 func (n *Node) Start(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	// Phase 0: 创建 Monitor、BandwidthTracker 和 FakeIPManager
 	// Phase 0: create the Monitor, BandwidthTracker and FakeIPManager
 	n.monitor = NewMonitor(n)
@@ -196,30 +199,36 @@ func (n *Node) Start(ctx context.Context) error {
 		go n.backgroundReconnect(ctx)
 	}
 
-	// Phase 3: 启动服务（正常模式和降级模式均可）
-	// Phase 3: start the services, in both normal and degraded mode
-	go n.runProbeServer(ctx)
-	if err := n.runBusinessServer(ctx); err != nil {
-		return err
+	err := n.serve(ctx)
+	cancel()
+	logx.Infof(KeyShuttingDown)
+	if cc := n.ccClient(); cc != nil {
+		cc.Disconnect()
 	}
-	go runMonitor(ctx, n.monitor)
+	n.topo.Close()
+	return err
+}
 
+// 绑定成功后先启动探测和监控，再进入阻塞的接入循环
+// Start probing and monitoring after binding and before the blocking accept loop
+func (n *Node) serve(ctx context.Context) error {
+	addr := util.JoinHostPort("", n.cfg.Self.BusinessPort)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return errf(KeyBusinessListenFailed, addr, err)
+	}
+	logx.Infof(KeyBusinessPortListening, addr)
+	var workers sync.WaitGroup
+	workers.Go(func() { n.runProbeServer(ctx) })
+	workers.Go(func() { runMonitor(ctx, n.monitor) })
 	if n.degraded.Load() {
 		logx.Warnf(KeyStartedDegraded)
 	} else {
 		logx.Infof(KeyStartedNormal)
 	}
 
-	<-ctx.Done()
-
-	logx.Infof(KeyShuttingDown)
-	if n.cc != nil {
-		n.cc.Disconnect()
-	}
-	if n.topo != nil {
-		n.topo.Close()
-	}
-
+	n.runBusinessServer(ctx, ln)
+	workers.Wait()
 	return nil
 }
 

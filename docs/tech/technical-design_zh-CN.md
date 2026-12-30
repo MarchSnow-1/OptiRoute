@@ -235,6 +235,10 @@ Token 格式为 `v2:<base64url(json)>`，JSON 内包含：
 
 #### node.go：Node 生命周期
 
+Edge 绑定业务端口后先启动探测监听和源站监控，再进入接入循环
+取消时关闭空闲监听并中断监控中正在进行的拨号，退出无需等待新流量
+监控在同一次持锁期间更新采样窗口与链路状态
+
 | 函数 | 说明 |
 |---|---|
 | `NewNode` | 初始化 Node 与握手限流 |
@@ -249,7 +253,7 @@ Edge 单次遍历可达候选，分别记录可用节点和满载节点的最低
 
 | 函数 | 说明 |
 |---|---|
-| `runBusinessServer` | 业务端口监听与握手预占 |
+| `runBusinessServer` | 从已绑定的业务端口接入连接并预占握手额度 |
 | `classifyConnection` | 区分引导连接与业务连接 |
 | `handleBootstrap` | 下发探测列表、读取结果、选路、签发 Token |
 | `newProbeCode` | 生成一次性探测编码 |

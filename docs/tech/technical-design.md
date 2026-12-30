@@ -235,6 +235,10 @@ The package contains multiple files, organized by responsibility:
 
 #### node.go: Node Lifecycle
 
+After binding the business port, Edge starts its probe listener and the origin monitor before entering the accept loop.
+Cancellation closes idle listeners and interrupts the monitor's pending dial so shutdown does not depend on incoming traffic.
+The monitor updates the sample window and link status under one lock.
+
 | Function              | Description                                    |
 | --------------------- | ---------------------------------------------- |
 | `NewNode`             | Initialize the Node and handshake rate limiter |
@@ -249,7 +253,7 @@ Edge scans the reachable candidates once, tracking the lowest eligible and overl
 
 | Function                                   | Description                                                          |
 | ------------------------------------------ | -------------------------------------------------------------------- |
-| `runBusinessServer`                        | Listen on the business port and reserve handshake capacity           |
+| `runBusinessServer`                        | Accept on the bound business port and reserve handshake capacity     |
 | `classifyConnection`                       | Distinguish bootstrap connections from business connections          |
 | `handleBootstrap`                          | Send the probe list, read results, select a route, and issue a Token |
 | `newProbeCode`                             | Generate a one-time probe code                                       |

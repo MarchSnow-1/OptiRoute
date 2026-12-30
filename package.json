@@ -1,6 +1,6 @@
 {
   "name": "optiroute",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "scripts": {
     "fmt": "go -C src fmt ./...",
     "vet": "go -C src vet ./...",

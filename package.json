@@ -2,7 +2,11 @@
   "name": "optiroute",
   "version": "0.6.3",
   "scripts": {
-    "test": "node scripts/check.js",
+    "fmt": "go -C src fmt ./...",
+    "vet": "go -C src vet ./...",
+    "test": "go -C src test ./...",
+    "vulncheck": "go -C src run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...",
+    "check": "npm run fmt && npm run vet && npm run test && npm run vulncheck",
     "version": "auto-changelog -p --commit-limit false --append-git-tag \"--merged HEAD\" && git add CHANGELOG.md"
   },
   "keywords": [],

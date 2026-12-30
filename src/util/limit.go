@@ -6,6 +6,7 @@
 package util
 
 import (
+	"container/heap"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,8 +15,30 @@ import (
 // keyWindow 是单个键的固定窗口计数
 // keyWindow is the fixed-window counter of a single key
 type keyWindow struct {
+	key   string
 	start time.Time
 	count int
+}
+
+type windowEntry struct {
+	key   string
+	start time.Time
+	state *keyWindow
+}
+
+type windowHeap []*windowEntry
+
+func (h windowHeap) Len() int           { return len(h) }
+func (h windowHeap) Less(i, j int) bool { return h[i].start.Before(h[j].start) }
+func (h windowHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *windowHeap) Push(x any)        { *h = append(*h, x.(*windowEntry)) }
+func (h *windowHeap) Pop() any {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	old[n-1] = nil
+	*h = old[:n-1]
+	return x
 }
 
 // RateLimiter 是按键计数的固定窗口限速器
@@ -29,6 +52,7 @@ type RateLimiter struct {
 
 	mu      sync.Mutex
 	buckets map[string]*keyWindow
+	oldest  windowHeap
 	evicted atomic.Int64
 }
 
@@ -64,12 +88,14 @@ func (l *RateLimiter) Allow(key string) bool {
 				l.evictOldestLocked()
 			}
 		}
-		st = &keyWindow{start: now}
+		st = &keyWindow{key: key, start: now}
 		l.buckets[key] = st
+		heap.Push(&l.oldest, &windowEntry{key: key, start: now, state: st})
 	}
 	if now.Sub(st.start) >= l.window {
 		st.start = now
 		st.count = 0
+		heap.Push(&l.oldest, &windowEntry{key: st.key, start: now, state: st})
 	}
 	if st.count >= l.maxPerKey {
 		return false
@@ -81,9 +107,14 @@ func (l *RateLimiter) Allow(key string) bool {
 // pruneLocked 清理已过期的键，调用方需持有 l.mu
 // pruneLocked drops expired keys and expects the caller to hold l.mu
 func (l *RateLimiter) pruneLocked(now time.Time) {
-	for k, st := range l.buckets {
-		if now.Sub(st.start) >= l.window {
-			delete(l.buckets, k)
+	for l.oldest.Len() > 0 {
+		entry := l.oldest[0]
+		if now.Sub(entry.start) < l.window {
+			return
+		}
+		heap.Pop(&l.oldest)
+		if current, ok := l.buckets[entry.key]; ok && current == entry.state && current.start == entry.start {
+			delete(l.buckets, entry.key)
 		}
 	}
 }
@@ -91,18 +122,15 @@ func (l *RateLimiter) pruneLocked(now time.Time) {
 // evictOldestLocked 淘汰窗口开始时间最早的键并累加淘汰计数，调用方需持有 l.mu
 // evictOldestLocked drops the key with the earliest window start and increases the eviction counter, and expects the caller to hold l.mu
 func (l *RateLimiter) evictOldestLocked() {
-	var oldestKey string
-	var oldestStart time.Time
-	found := false
-	for k, st := range l.buckets {
-		if !found || st.start.Before(oldestStart) {
-			oldestKey, oldestStart, found = k, st.start, true
-		}
-	}
-	if !found {
+	if l.oldest.Len() == 0 {
 		return
 	}
-	delete(l.buckets, oldestKey)
+	entry := heap.Pop(&l.oldest).(*windowEntry)
+	if current, ok := l.buckets[entry.key]; !ok || current != entry.state || current.start != entry.start {
+		l.evictOldestLocked()
+		return
+	}
+	delete(l.buckets, entry.key)
 	l.evicted.Add(1)
 }
 

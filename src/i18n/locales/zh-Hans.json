@@ -1006,5 +1006,17 @@
   "util.frame_length_exceeded": {
     "text": "帧长度超限: %d",
     "note": "KeyFrameLengthExceeded is the key used when the frame length read from the connection exceeds MaxFrameSize, whose argument is the value of that length field. The check runs before the payload is read, so the buffer allocated for one frame stays within 1 MB"
+  },
+  "agent.server_client_rate_limited": {
+    "text": "[%s] 客户端地址超过转发限速，拒绝连接",
+    "note": "KeyServerClientRateLimited 用于已校验客户端地址超过 Server Agent 转发限速时，参数为 Edge 来源地址"
+  },
+  "agent.ppv2_injected_without_real_ip": {
+    "text": "[%s] 已注入 PPv2 包头",
+    "note": "KeyPPv2InjectedWithoutRealIP 用于关闭真实 IP 日志时的脱敏成功日志"
+  },
+  "agent.relay_upstream_established_without_real_ip": {
+    "text": "[%s] 已建立转发通道 upstream:%s",
+    "note": "KeyRelayUpstreamEstablishedWithoutRealIP 用于关闭真实 IP 日志时的脱敏转发日志，参数为来源地址和上游地址"
   }
 }

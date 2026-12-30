@@ -136,7 +136,8 @@ const (
 
 	// KeyServerAuthRateLimited 是源站侧认证前连接超过每 IP 限速时的键，参数为来源地址
 	// KeyServerAuthRateLimited is the key used when a pre-authentication connection on the origin side exceeds the per-IP rate limit, whose argument is the source address
-	KeyServerAuthRateLimited i18n.Key = "agent.server_auth_rate_limited"
+	KeyServerAuthRateLimited   i18n.Key = "agent.server_auth_rate_limited"
+	KeyServerClientRateLimited i18n.Key = "agent.server_client_rate_limited"
 
 	// KeyCommSecretReadFailed 是读取通信密钥失败且错误不是 io.EOF 时的键，参数依次为来源地址与读取错误
 	// KeyCommSecretReadFailed is the key used when reading the comm secret fails with an error other than io.EOF, with the source address and the read error as arguments
@@ -183,7 +184,9 @@ const (
 
 	// KeyRelayUpstreamEstablished 是源站侧转发通道建立时的键，参数依次为来源地址、客户端 IP 与上游地址
 	// KeyRelayUpstreamEstablished is the key used once the forwarding channel on the origin side is established, with the source address, the client IP and the upstream address as arguments
-	KeyRelayUpstreamEstablished i18n.Key = "agent.relay_upstream_established"
+	KeyRelayUpstreamEstablished              i18n.Key = "agent.relay_upstream_established"
+	KeyPPv2InjectedWithoutRealIP             i18n.Key = "agent.ppv2_injected_without_real_ip"
+	KeyRelayUpstreamEstablishedWithoutRealIP i18n.Key = "agent.relay_upstream_established_without_real_ip"
 )
 
 // errf 按消息键取当前语言的格式串并交给 fmt.Errorf

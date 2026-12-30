@@ -23,20 +23,24 @@ import (
 )
 
 type ServerAgent struct {
-	cfg          *config.Config
-	version      string // 自身版本，由 ldflags 注入，随确认帧上报 / Own version, injected by ldflags and reported in the ack frame
-	uuid         string // 自身 UUID，配置必填，center 按此值去重上报 / Own UUID, required in the configuration and used by the center to deduplicate reports
-	handshakeSem *util.Semaphore
-	authLimiter  *util.RateLimiter
+	cfg           *config.Config
+	version       string // 自身版本，由 ldflags 注入，随确认帧上报 / Own version, injected by ldflags and reported in the ack frame
+	uuid          string // 自身 UUID，配置必填，center 按此值去重上报 / Own UUID, required in the configuration and used by the center to deduplicate reports
+	handshakeSem  *util.Semaphore
+	authLimiter   *util.RateLimiter
+	clientLimiter *util.RateLimiter
+	globalLimiter *util.RateLimiter
 }
 
 func NewServerAgent(cfg *config.Config, version string) *ServerAgent {
 	return &ServerAgent{
-		cfg:          cfg,
-		version:      version,
-		uuid:         cfg.Self.UUID,
-		handshakeSem: util.NewSemaphore(maxServerAuthHandshakes),
-		authLimiter:  util.NewRateLimiter(serverAuthRateWindow, serverAuthRateMaxPerIP, maxServerAuthRateIPs),
+		cfg:           cfg,
+		version:       version,
+		uuid:          cfg.Self.UUID,
+		handshakeSem:  util.NewSemaphore(maxServerAuthHandshakes),
+		authLimiter:   util.NewRateLimiter(serverAuthRateWindow, serverAuthRateMaxPerIP, maxServerAuthRateIPs),
+		clientLimiter: util.NewRateLimiter(serverClientRateWindow, serverClientRateMax, maxServerClientRateIPs),
+		globalLimiter: util.NewRateLimiter(serverClientRateWindow, serverGlobalRateMax, 1),
 	}
 }
 
@@ -100,6 +104,10 @@ const (
 	serverAuthRateWindow    = 10 * time.Second
 	serverAuthRateMaxPerIP  = 30
 	maxServerAuthRateIPs    = 16384
+	serverClientRateWindow  = 10 * time.Second
+	serverClientRateMax     = 30
+	serverGlobalRateMax     = 4096
+	maxServerClientRateIPs  = 16384
 )
 
 func (a *ServerAgent) tryAcquireHandshake() bool {
@@ -191,6 +199,14 @@ func (a *ServerAgent) handleEdgeConn(conn net.Conn) {
 	if a.cfg.Self.LogRealIP {
 		logx.Infof(KeyClientRealAddrResolved, remote, clientIP.String(), clientPort)
 	}
+	if a.globalLimiter != nil && !a.globalLimiter.Allow("global") {
+		logx.Warnf(KeyServerClientRateLimited, remote)
+		return
+	}
+	if a.clientLimiter != nil && !a.clientLimiter.Allow(clientIP.String()) {
+		logx.Warnf(KeyServerClientRateLimited, remote)
+		return
+	}
 
 	// 3. 连接上游游戏服务器，超时取自 Self.ConnectTimeoutMs
 	// 3. Dials the upstream game server with the timeout taken from Self.ConnectTimeoutMs
@@ -214,10 +230,18 @@ func (a *ServerAgent) handleEdgeConn(conn net.Conn) {
 			logx.Warnf(KeyPPv2UpstreamWriteFailed, remote, err)
 			return
 		}
-		logx.Infof(KeyPPv2Injected, remote, clientIP.String())
+		if a.cfg.Self.LogRealIP {
+			logx.Infof(KeyPPv2Injected, remote, clientIP.String())
+		} else {
+			logx.Infof(KeyPPv2InjectedWithoutRealIP, remote)
+		}
 	}
 
-	logx.Infof(KeyRelayUpstreamEstablished, remote, clientIP.String(), upstreamAddr)
+	if a.cfg.Self.LogRealIP {
+		logx.Infof(KeyRelayUpstreamEstablished, remote, clientIP.String(), upstreamAddr)
+	} else {
+		logx.Infof(KeyRelayUpstreamEstablishedWithoutRealIP, remote, upstreamAddr)
+	}
 
 	// 5. 双向透传，util.Relay 在返回前已关闭两端连接，随后本函数的两处 defer 再次关闭这两条连接
 	// 5. Relays both directions; util.Relay closes both connections before it returns, and the two defers of this function then close these two connections again

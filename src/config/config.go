@@ -203,8 +203,9 @@ type RemoteConfig struct {
 // Config 是加载与校验的顶层嵌套配置结构体
 // Config is the top-level nested configuration struct that gets loaded and validated
 type Config struct {
-	Self   SelfConfig   `json:"self"`
-	Remote RemoteConfig `json:"remote"`
+	Self                SelfConfig   `json:"self"`
+	Remote              RemoteConfig `json:"remote"`
+	logRealIPConfigured bool
 }
 
 // defaults 在 parse() 反序列化之后就地为缺省字段填充默认值，因此调用点只有 parse() 与测试
@@ -215,6 +216,9 @@ type Config struct {
 // Scalar and string fields test ==0 or =="" to detect an empty value, so those fields cannot tell "unset" from "explicitly configured as 0 or an empty string", and the pointer fields (IdleTimeoutS, TopoSyncJitterMs, LossRateThreshold, BWWarningRatio, BWOverloadRatio, MaxConnections, TokenBindClientIP, StopReconnectOnReject, BWWarningPenalty) exist for the cases that need the distinction
 // The tail switch on c.Self.Role fills listen_addr for client and upstream_addr for server, and fills nothing for the other roles
 func (c *Config) defaults() {
+	if !c.logRealIPConfigured {
+		c.Self.LogRealIP = true
+	}
 	if c.Self.UUID != "" {
 		c.Self.UUID = strings.TrimSpace(c.Self.UUID)
 	}
@@ -487,6 +491,11 @@ func parse(data []byte) (*Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, errf(KeyJSONParseFailed, err)
 	}
+	var selfFields map[string]json.RawMessage
+	if err := json.Unmarshal(probe.Self, &selfFields); err != nil {
+		return nil, errf(KeyJSONParseFailed, err)
+	}
+	_, c.logRealIPConfigured = selfFields["log_real_ip"]
 	c.defaults()
 	return &c, nil
 }

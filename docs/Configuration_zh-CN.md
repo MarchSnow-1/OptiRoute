@@ -218,7 +218,7 @@ OptiRoute 使用 JSON 配置文件, 通过 `--config-path=config.json` 启动
 | max_edges | int | 1024 | center 在线 Edge 数量上限 |
 | edge_register_rate_per_minute | int | 30 | center 单 Edge UUID 每分钟注册次数上限 |
 | comm_secret | string | — | center 必填, Center 控制面密钥, 必须恰好 32 字节; Edge 的 remote.center_secret 必须与此一致 |
-| log_real_ip | bool | false | server 是否在日志中记录客户端真实 IP |
+| log_real_ip | bool | true | server 是否在日志中记录客户端真实 IP |
 | forward_real_ip | bool | false | server 是否向上游注入 PPv2 包头 |
 | log_level | string | info | 日志级别: 取值必须是 debug / info / warn / error 之一, 其它值在配置校验阶段报错 |
 | disable_log | bool | false | 是否关闭日志输出; 默认 false 即保留日志, 需静默运行时显式开启; 也可用命令行 `--disable-log` 覆盖为 true |

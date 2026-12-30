@@ -215,7 +215,7 @@ All available fields are listed below, grouped by `self` / `remote`. Fields not 
 | max_edges | int | 1024 | Center maximum online edge count |
 | edge_register_rate_per_minute | int | 30 | Center per-edge-UUID registration rate limit per minute |
 | comm_secret | string | — | Required for center; control-plane secret; must be exactly 32 bytes; edge remote.center_secret must match |
-| log_real_ip | bool | false | Server: whether to log the client's real IP |
+| log_real_ip | bool | true | Server: whether to log the client's real IP |
 | forward_real_ip | bool | false | Server: whether to inject PPv2 header upstream |
 | log_level | string | info | Log level: must be one of debug / info / warn / error, and any other value fails during configuration validation |
 | disable_log | bool | false | Whether to turn log output off; false by default, which keeps logging enabled, so silence needs an explicit opt-in; the command line `--disable-log` overrides it to true |

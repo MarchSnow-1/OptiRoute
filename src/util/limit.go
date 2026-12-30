@@ -122,16 +122,15 @@ func (l *RateLimiter) pruneLocked(now time.Time) {
 // evictOldestLocked 淘汰窗口开始时间最早的键并累加淘汰计数，调用方需持有 l.mu
 // evictOldestLocked drops the key with the earliest window start and increases the eviction counter, and expects the caller to hold l.mu
 func (l *RateLimiter) evictOldestLocked() {
-	if l.oldest.Len() == 0 {
+	for l.oldest.Len() > 0 {
+		entry := heap.Pop(&l.oldest).(*windowEntry)
+		if current, ok := l.buckets[entry.key]; !ok || current != entry.state || current.start != entry.start {
+			continue
+		}
+		delete(l.buckets, entry.key)
+		l.evicted.Add(1)
 		return
 	}
-	entry := heap.Pop(&l.oldest).(*windowEntry)
-	if current, ok := l.buckets[entry.key]; !ok || current != entry.state || current.start != entry.start {
-		l.evictOldestLocked()
-		return
-	}
-	delete(l.buckets, entry.key)
-	l.evicted.Add(1)
 }
 
 // Evictions 返回因键表已满而淘汰的键数量，用于观测与测试

@@ -29,3 +29,30 @@ func TestServerAuthLimiterPerIPWindow(t *testing.T) {
 		t.Fatal("other IP should not be affected")
 	}
 }
+
+// TestServerClientLimitersAggregateByValidatedAddress 验证已校验客户端地址的额度独立于 Edge 来源地址额度
+// TestServerClientLimitersAggregateByValidatedAddress verifies that the client budget is independent from the Edge source budget
+func TestServerClientLimitersAggregateByValidatedAddress(t *testing.T) {
+	client := util.NewRateLimiter(serverClientRateWindow, serverClientRateMax, maxServerClientRateIPs)
+	for i := 0; i < serverClientRateMax; i++ {
+		if !client.Allow("192.0.2.10") {
+			t.Fatalf("request %d should be allowed", i+1)
+		}
+	}
+	if client.Allow("192.0.2.10") {
+		t.Fatal("validated client address over the limit should be rejected")
+	}
+	if !client.Allow("192.0.2.11") {
+		t.Fatal("another validated client address should be admitted")
+	}
+
+	global := util.NewRateLimiter(serverClientRateWindow, serverGlobalRateMax, 1)
+	for i := 0; i < serverGlobalRateMax; i++ {
+		if !global.Allow("global") {
+			t.Fatalf("global request %d should be allowed", i+1)
+		}
+	}
+	if global.Allow("global") {
+		t.Fatal("global budget overrun should be rejected")
+	}
+}

@@ -24,18 +24,20 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"sort"
 	"time"
 )
 
-// newProbeCode 生成一次性随机编码（16 字节 = 128 位），防碰撞后返回
-// used 为本次引导连接的局部去重集合，调用方在连接结束时丢弃它，因此编码不会跨引导连接复用，扫描方无法靠跨连接的编码比对把同一节点归并出来
-// 需要注意该防护的边界：docs/FAKE-IP.md 已说明同一会话内攻击方主动探测仍可关联编码与候选地址，编码机制解决的是跨会话归并
-//
-// newProbeCode returns a single-use random code (16 bytes = 128 bits) after checking it against the caller's set
-// used is a per-bootstrap-connection set that the caller drops when the connection ends, so codes are not reused across bootstrap connections and a scanner cannot merge one node's sessions by comparing codes
-// The boundary of that protection is documented in docs/FAKE-IP.md: within one session an attacker probing actively can still associate a code with its candidate address, and what the codes prevent is cross-session merging
-func newProbeCode(used map[string]struct{}) string {
+// 每条引导连接独立保存分组索引和已校验的测量值，零毫秒与缺失值分开处理
+// Each bootstrap keeps its own group indices and validated measurements, distinguishing zero RTT from a missing result
+type probeMeasurement struct {
+	group int
+	rtt   int64
+	valid bool
+}
+
+// newProbeCode 为分组生成本连接内不重复的 128 位随机编码，避免跨连接复用标识
+// newProbeCode assigns a fresh 128-bit random code to a group and checks uniqueness within this connection
+func newProbeCode(used map[string]probeMeasurement, group int) string {
 	for {
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {
@@ -45,7 +47,7 @@ func newProbeCode(used map[string]struct{}) string {
 		if _, dup := used[code]; dup {
 			continue
 		}
-		used[code] = struct{}{}
+		used[code] = probeMeasurement{group: group}
 		return code
 	}
 }
@@ -241,36 +243,14 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 	}
 
 	// 1. 收集所有节点的探测项，为每项生成一次性随机编码（本连接局部，函数返回即清理）
-	// 1. Collect the probe items of every node and give each one a single-use random code, local to this connection and dropped when the function returns
-	fullTopo := n.topo.GetAll()
-	type codedItem struct {
-		code string
-		node protocol.NodeInfo
-		item protocol.ProbeItemInfo
-	}
-	usedCodes := make(map[string]struct{})
-	codeByItem := make(map[string][]codedItem)
-	probeItems := make([]protocol.ProbeItem, 0, len(fullTopo))
-	// 相同 {IP,Proto,Port} 的探测项去重合并：客户端只测一次，但一个 code 可以对应多个候选节点（多节点共享同一 FAKE-IP 的场景）
-	//
-	// Items with the same {IP,Proto,Port} are merged, so the client probes once while one code can map to several candidate nodes when nodes share a FAKE-IP
-	codeByKey := make(map[string]string)
-	for _, node := range fullTopo {
-		for _, item := range node.EffectiveItems() {
-			itemKey := util.JoinHostPort(item.IP, item.Port) + "/" + item.Proto
-			code, exists := codeByKey[itemKey]
-			if !exists {
-				code = newProbeCode(usedCodes)
-				codeByKey[itemKey] = code
-				probeItems = append(probeItems, protocol.ProbeItem{
-					Code:  code,
-					IP:    item.IP,
-					Proto: item.Proto,
-					Port:  item.Port,
-				})
-			}
-			codeByItem[code] = append(codeByItem[code], codedItem{code: code, node: node, item: item})
-		}
+	// 仅复用探测地址与候选关系，每次连接重新生成随机编码并打乱自己的列表
+	// Reuse only endpoint mappings and generate fresh codes and a private shuffled list for each connection
+	groups := n.topo.probeGroups()
+	measurements := make(map[string]probeMeasurement, len(groups))
+	probeItems := make([]protocol.ProbeItem, len(groups))
+	for i, g := range groups {
+		code := newProbeCode(measurements, i)
+		probeItems[i] = protocol.ProbeItem{Code: code, IP: g.ip, Proto: g.proto, Port: g.port}
 	}
 
 	if len(probeItems) == 0 {
@@ -315,9 +295,9 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 		maxRTT = probeTimeout * 2
 	}
 
-	rttByCode := make(map[string]int64, len(probeItems))
 	for _, r := range results {
-		if _, ok := codeByItem[r.Code]; !ok {
+		measurement, ok := measurements[r.Code]
+		if !ok {
 			continue // 未知编码一律忽略（不 panic 不落库） / unknown codes are ignored without panicking or being stored
 		}
 		// 拒绝负数与不合理超大 RTT，防止恶意客户端操纵选路
@@ -326,36 +306,33 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 			logx.Warnf(KeyBootstrapRTTRejected, remote, r.Code, r.RTTMs)
 			continue
 		}
-		rttByCode[r.Code] = r.RTTMs
+		measurement.rtt, measurement.valid = r.RTTMs, true
+		measurements[r.Code] = measurement
 	}
 
 	// 5. 计算全链路 RTT，选最优节点（双公式 + 节点级带宽惩罚）
 	// 5. Compute the total path RTT and pick the best node, using the two formulas plus the node-level bandwidth penalty
 	bwPenalty := n.ccClient().GetBWWarningPenalty()
-	type candidate struct {
-		node     protocol.NodeInfo
-		totalRTT float64
-	}
-	candidates := make([]candidate, 0, len(probeItems))
-	overloaded := make([]candidate, 0)
-	for _, entries := range codeByItem {
-		if len(entries) == 0 {
+	// 只需要一个目标，分别保留可用节点和满载节点的最低分，无需对全部候选排序
+	// Only one target is needed, so track the best eligible and overloaded nodes without sorting
+	var best, fallback *protocol.NodeInfo
+	var bestRTT, fallbackRTT float64
+	for _, m := range measurements {
+		if !m.valid {
 			continue
 		}
-		clientRTT, ok := rttByCode[entries[0].code]
-		if !ok {
-			continue // 该项不可达（缺省=失败） / the item is unreachable, an absent result counts as a failure
-		}
-		for _, ci := range entries {
+		for _, ci := range groups[m.group].candidates {
 			// 只对前端段加权，保留小数至选路结束，避免带宽惩罚放大截断误差
 			// Weight only the front segment and keep fractions through selection so the bandwidth penalty cannot amplify truncation errors
-			frontRTT := float64(clientRTT)
+			frontRTT := float64(m.rtt)
 			if !ci.item.IsReal {
 				frontRTT += float64(ci.item.EffectiveRTT())
 			}
 			totalRTT := frontRTT*ci.item.Weight + float64(ci.node.RTTToOriginMs)
 			if ci.node.BWStatus == "overloaded" {
-				overloaded = append(overloaded, candidate{node: ci.node, totalRTT: totalRTT})
+				if fallback == nil || totalRTT < fallbackRTT {
+					fallback, fallbackRTT = ci.node, totalRTT
+				}
 				continue
 			}
 			// BW 惩罚是节点级：带宽受限影响该节点所有转发流量，与赢家项类型无关
@@ -363,24 +340,22 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 			if ci.node.BWStatus == "warning" && bwPenalty > 0 {
 				totalRTT *= bwPenalty
 			}
-			candidates = append(candidates, candidate{node: ci.node, totalRTT: totalRTT})
+			if best == nil || totalRTT < bestRTT {
+				best, bestRTT = ci.node, totalRTT
+			}
 		}
 	}
 
 	// 过滤后无可用节点，回退使用全部节点（含 overloaded）
 	// With no usable node left after filtering, fall back to every node including the overloaded ones
-	if len(candidates) == 0 && len(overloaded) > 0 {
+	if best == nil && fallback != nil {
 		logx.Warnf(KeyBootstrapAllOverloaded, remote)
-		candidates = overloaded
+		best, bestRTT = fallback, fallbackRTT
 	}
-	if len(candidates) == 0 {
+	if best == nil {
 		logx.Warnf(KeyBootstrapNoCandidate, remote)
 		return
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].totalRTT < candidates[j].totalRTT
-	})
-	best := candidates[0].node
 
 	// 6. 生成 Token
 	// 本函数把客户端 IP 交给 GenerateRouteToken，由后者写入 claims；token_bind_client_ip 只让验证方跳过比对，不影响这里的写入，从而使同一 Token 在各节点上的判定一致
@@ -407,5 +382,5 @@ func (n *Node) handleBootstrap(conn net.Conn) {
 		return
 	}
 
-	logx.Infof(KeyBootstrapCompleted, remote, best.UUID, int64(candidates[0].totalRTT))
+	logx.Infof(KeyBootstrapCompleted, remote, best.UUID, int64(bestRTT))
 }

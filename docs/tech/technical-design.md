@@ -244,6 +244,9 @@ The package contains multiple files, organized by responsibility:
 
 #### bootstrap.go: Bootstrap and Handshake
 
+Each connection generates fresh probe codes, shuffles its own list and validates the reported RTTs against its original topology snapshot.
+Edge scans the reachable candidates once, tracking the lowest eligible and overloaded scores separately and using the overloaded result only if no eligible route exists.
+
 | Function                                   | Description                                                          |
 | ------------------------------------------ | -------------------------------------------------------------------- |
 | `runBusinessServer`                        | Listen on the business port and reserve handshake capacity           |
@@ -272,6 +275,9 @@ The package contains multiple files, organized by responsibility:
 | `effRTT`                 | Prefer measured RTT, with fallback to the configured value |
 
 #### topo_cache.go: Topology Cache
+
+The first bootstrap after a topology update or disk load groups probe items by IP, protocol and port outside the cache lock.
+Concurrent handshakes share these read-only groups until the next snapshot, while codes, measurements and route decisions stay local to each handshake.
 
 | Function               | Description                                                        |
 | ---------------------- | ------------------------------------------------------------------ |

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ type TopoCache struct {
 	mu            sync.RWMutex
 	writeMu       sync.Mutex // 串行化写盘，防止 Update 与 SaveToFile 并发踩踏同一 .tmp 文件 / serialises disk writes so Update and SaveToFile cannot clobber the same .tmp file
 	nodes         []protocol.NodeInfo
+	groups        func() []probeGroup
 	secret        string        // 持久化的 shared_secret（hex） / persisted shared_secret in hex
 	cacheFilePath string        // 非空时 Update 自动写盘 / Update writes to disk automatically when this is not empty
 	writeCh       chan struct{} // 容量 1 的异步写盘通知队列；nil 表示未启用 / notification channel of capacity 1 for asynchronous writes, nil when disabled
@@ -109,14 +111,83 @@ func (t *TopoCache) Close() {
 	t.writeWG.Wait()
 }
 
+// 同一探测地址可以对应多个节点，各候选保留自己的权重与回源延迟
+// A probe endpoint can serve multiple nodes, each with its own weight and origin latency
+type probeCandidate struct {
+	node *protocol.NodeInfo
+	item *protocol.ProbeItemInfo
+}
+
+type probeGroup struct {
+	ip, proto  string
+	port       int
+	candidates []probeCandidate
+}
+
+// replaceLocked 在写锁内发布新快照，首个引导请求在锁外按地址、协议和端口分组
+// 切换拓扑时，已开始引导的连接仍用原快照解释本轮随机编码
+// replaceLocked publishes a snapshot under the write lock and the first bootstrap groups endpoints outside the lock
+// An in-flight handshake resolves its codes against its original snapshot even after a topology update
+func (t *TopoCache) replaceLocked(nodes []protocol.NodeInfo) {
+	t.nodes = nodes
+	t.groups = sync.OnceValue(func() []probeGroup {
+		type key struct {
+			ip, proto string
+			port      int
+		}
+		index := make(map[key]int)
+		var groups []probeGroup
+		for i := range nodes {
+			node := &nodes[i]
+			items := node.EffectiveItems()
+			for j := range items {
+				item := &items[j]
+				k := key{item.IP, item.Proto, item.Port}
+				pos, ok := index[k]
+				if !ok {
+					pos = len(groups)
+					index[k] = pos
+					groups = append(groups, probeGroup{ip: k.ip, proto: k.proto, port: k.port})
+				}
+				g := &groups[pos]
+				g.candidates = append(g.candidates, probeCandidate{node: node, item: item})
+			}
+		}
+		return groups
+	})
+}
+
+// probeGroups 返回当前快照的只读分组，调用方不得原地排序或写入连接状态
+// probeGroups returns read-only groups that callers must leave free of sorting and connection state
+func (t *TopoCache) probeGroups() []probeGroup {
+	t.mu.RLock()
+	groups := t.groups
+	t.mu.RUnlock()
+	if groups == nil {
+		return nil
+	}
+	return groups()
+}
+
+// 保留 nil 和显式空列表的区别，同时隔离快照与外部对探测项的修改
+// Preserve nil versus explicit empty lists and isolate probe items from external mutation
+func cloneTopology(nodes []protocol.NodeInfo) []protocol.NodeInfo {
+	cp := slices.Clone(nodes)
+	for i := range cp {
+		cp[i].Items = slices.Clone(cp[i].Items)
+	}
+	return cp
+}
+
 // Update 用中心节点下发的最新拓扑替换本地缓存，若配置了缓存路径则自动写盘
 // 替换是整体覆盖：传入的节点列表即成为新的完整拓扑
 //
 // Update replaces the local cache with the newest topology pushed by Center and writes to disk automatically when a cache path is configured
 // The replacement is wholesale: the given node list becomes the complete new topology
 func (t *TopoCache) Update(nodes []protocol.NodeInfo) {
+	snapshot := cloneTopology(nodes)
 	t.mu.Lock()
-	t.nodes = nodes
+	t.replaceLocked(snapshot)
 	t.mu.Unlock()
 
 	if t.cacheFilePath != "" {
@@ -128,10 +199,9 @@ func (t *TopoCache) Update(nodes []protocol.NodeInfo) {
 // GetAll returns a copy of the current topology node list, so a caller's changes do not touch the cache
 func (t *TopoCache) GetAll() []protocol.NodeInfo {
 	t.mu.RLock()
-	defer t.mu.RUnlock()
-	cp := make([]protocol.NodeInfo, len(t.nodes))
-	copy(cp, t.nodes)
-	return cp
+	nodes := t.nodes
+	t.mu.RUnlock()
+	return cloneTopology(nodes)
 }
 
 // ensureDir 使缓存文件所在的目录存在，缺失时创建它
@@ -235,7 +305,7 @@ func (t *TopoCache) LoadFromFile(path string) error {
 	}
 
 	t.mu.Lock()
-	t.nodes = data.Nodes
+	t.replaceLocked(data.Nodes)
 	t.secret = data.Secret
 	t.mu.Unlock()
 

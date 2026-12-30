@@ -86,10 +86,13 @@ func TestBootstrapLimiterPerIPWindow(t *testing.T) {
 // TestNewProbeCodeUnique checks that newProbeCode returns a non-empty code and that none repeats inside the used set
 // The same used set is passed in on every call, so the case exercises the de-duplication rather than a probabilistic collision
 func TestNewProbeCodeUnique(t *testing.T) {
-	used := make(map[string]struct{})
+	used := make(map[string]probeMeasurement)
 	seen := make(map[string]struct{})
 	for i := 0; i < 1000; i++ {
-		code := newProbeCode(used)
+		code := newProbeCode(used, i)
+		if used[code].group != i || used[code].valid {
+			t.Fatal("探测分组异常 / invalid probe group")
+		}
 		if code == "" {
 			t.Fatal("empty probe code")
 		}
